@@ -29,109 +29,68 @@ class SignOutNotifier extends StateNotifier<SharedPrefsService> {
 
   void logOut({required WidgetRef ref, required BuildContext context}) async {
     final shouldSignOut = await showSignOutDialog(context);
+    if (shouldSignOut != true) return;
 
-    if (shouldSignOut == true) {
-      // Perform sign out logic
+    ref.read(formProvider.notifier).updateLogOutLoadin(true);
 
-      ref.read(formProvider.notifier).updateLogOutLoadin(true);
+    String message = "Signed out successfully.";
+    bool serverConfirmed = false;
 
+    try {
+      // 1. Stop push notifications to this device while the session is still
+      //    valid (the request needs it).
       try {
-        // Always check first
-        final token = ref.read(accessTokenProvider).value;
         final data = await DeviceInfoHelper.deviceInfo();
-        final response = await ref
-            .read(getApiServiceProvider)
-            .signOut(token: token ?? "");
-        if (response['status'] == true) {
-          try {
-            await ref
-                .read(profileRepositoryProvider)
-                .removedDeviceTokens(requestData: data, context: context);
-          } catch (e) {
-            log("Removed device tokens failed: $e");
-          }
-
-          if (context.mounted) {
-            showCustomSuccessToast(
-              context: context,
-              message: response["message"],
-              color: AppColors.instance.teal300,
-              icon: Icons.done_all_rounded,
-              iconColors: AppColors.instance.grey200,
-              positionNumber: 70,
-            );
-          }
-
-          ReverbService.disconnect();
-          await state.clearAuthData();
-          await ref.read(profilePicProvider.notifier).clearAllProfilePics();
-          ref.read(tabStateProvider.notifier).resetToMainTab();
-          
-          if (context.mounted) {
-            context.goNamed(AppRoutes.signIN);
-          }
-          
-          ref.read(sessionExpiredProvider.notifier).reset();
-          ref.read(formProvider.notifier).updateLogOutLoadin(false);
-
-          log("TRUE------->");
-          // ref
-          //     .read(formProvider.notifier)
-          //     .removedToken(context: context, ref: ref);
-
-          // USING SHAREPREFRENCE FOR LOCAL DATA STORE AND FOR
-          //PREVENT USER FROM LEAVE THE DASHBORD AFTER LOGIN
-          // final userData = response['data'] as Map<String, dynamic>?;
-          // if (userData != null) {
-          //   final user = userData['user'] as Map<String, dynamic>?;
-          //   final firstName = user?['firstname'] as String?;
-          //   if (firstName != null) {
-          //     await SharedPrefsService().saveSingleUserName(firstName);
-          //   }
-          // }
-        } else {
-          log("FALSE------->");
-          showCustomSuccessToast(
-            context: context,
-            message: response["message"],
-            color: AppColors.instance.error500,
-            icon: Icons.close,
-            iconColors: AppColors.instance.grey200,
-            positionNumber: 70,
-          );
-        }
-      } on DioException catch (e) {
-        if (!context.mounted) return;
-
-        if (e.error is SocketException) {
-          showCustomSuccessToast(
-            context: context,
-            message:
-                "Network unavailable. Please check your internet connection.",
-            color: AppColors.instance.error500,
-            icon: Icons.close,
-            iconColors: AppColors.instance.grey200,
-            positionNumber: 70,
-          );
-        }
-        log(e.toString());
+        await ref
+            .read(profileRepositoryProvider)
+            .removedDeviceTokens(requestData: data, context: context);
       } catch (e) {
-        if (!context.mounted) return;
-        log("E-ERROR-MESSAGE------->");
-        log(e.toString());
-        showCustomSuccessToast(
-          context: context,
-          message: e.toString(),
-          color: AppColors.instance.error500,
-          icon: Icons.close,
-          iconColors: AppColors.instance.grey200,
-          positionNumber: 70,
-        );
-      } finally {
-        ref.read(formProvider.notifier).updateLogOutLoadin(false);
-
-        log("END------->");
+        log("Removing device push token failed: $e");
       }
+
+      // 2. Revoke the session on the server.
+      final token = ref.read(accessTokenProvider).value;
+      final response = await ref
+          .read(getApiServiceProvider)
+          .signOut(token: token ?? "");
+      serverConfirmed = response['status'] == true;
+      if (serverConfirmed && response['message'] != null) {
+        message = response['message'].toString();
+      }
+    } on DioException catch (e) {
+      log("Server sign-out failed: $e");
+      if (e.error is SocketException) {
+        message =
+            "Signed out on this device. You were offline, so other sessions may stay active until they expire.";
+      }
+    } catch (e) {
+      log("Server sign-out failed: $e");
+    }
+
+    // 3. Always finish signing out on the device, even if the server could
+    //    not be reached or the session had already expired.
+    try {
+      ReverbService.disconnect();
+      await state.clearAuthData();
+      await ref.read(profilePicProvider.notifier).clearAllProfilePics();
+      ref.read(tabStateProvider.notifier).resetToMainTab();
+      ref.read(sessionExpiredProvider.notifier).reset();
+    } finally {
+      ref.read(formProvider.notifier).updateLogOutLoadin(false);
+    }
+
+    if (context.mounted) {
+      showCustomSuccessToast(
+        context: context,
+        message: message,
+        color: serverConfirmed
+            ? AppColors.instance.teal300
+            : AppColors.instance.yellow600,
+        icon: serverConfirmed ? Icons.done_all_rounded : Icons.info_outline,
+        iconColors: AppColors.instance.grey200,
+        positionNumber: 70,
+      );
+      context.goNamed(AppRoutes.signIN);
     }
   }
 

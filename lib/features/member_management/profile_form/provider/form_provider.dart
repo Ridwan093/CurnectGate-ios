@@ -953,26 +953,17 @@ class FormNotifier extends StateNotifier<FormStates> {
     updateloginLodaing(true);
 
     try {
-      final authenticated = await DeviceInfoHelper.authenticateUser(ref);
-
-      if (!authenticated) {
-        showCustomSuccessToast(
-          context: context,
-          message: "Biometric authentication failed or cancelled.",
-          color: AppColors.instance.error500,
-          icon: Icons.error,
-          iconColors: AppColors.instance.grey200,
-          positionNumber: 70,
-        );
-        return;
-      }
-
       final email = await BiometricSignatureHelper.getStoredEmail();
-      final signature = await BiometricSignatureHelper.getStoredSignature();
-      final deviceToken = await DeviceInfoHelper.getDeviceToken();
+      final deviceId = await BiometricSignatureHelper.getDeviceId();
       final token = (await ref.read(accessTokenProvider.future)) ?? "";
 
-      if (email == null || signature == null) {
+      // No key on this device (or it was set up by an older app version that
+      // used an insecure scheme): the user must enable biometrics again.
+      if (email == null ||
+          deviceId == null ||
+          !await BiometricSignatureHelper.hasKey()) {
+        await _resetLocalBiometric(ref);
+        if (!context.mounted) return;
         showCustomSuccessToast(
           context: context,
           message:
@@ -985,15 +976,54 @@ class FormNotifier extends StateNotifier<FormStates> {
         return;
       }
 
-      final response = await ref
-          .read(profileRepositoryProvider)
-          .logIngwithFingerPrintAndFaceID(
-            token: token,
-            email: email,
-            device_token: deviceToken ?? "",
-            biometric_signature: signature,
-            context: context,
-          );
+      final repository = ref.read(profileRepositoryProvider);
+
+      // 1. One-time challenge from the server.
+      final challengeResponse = await repository.requestBiometricChallenge(
+        email: email,
+        device_token: deviceId,
+      );
+      final challenge = challengeResponse['data']?['challenge']?.toString();
+      if (challengeResponse['status'] != true || challenge == null) {
+        if (!context.mounted) return;
+        _handleLoginError(
+          context,
+          ref,
+          challengeResponse['message'] ?? "Biometric login failed.",
+        );
+        return;
+      }
+
+      // 2. Sign it with the device key (shows the biometric prompt).
+      final String signature;
+      try {
+        signature = await BiometricSignatureHelper.signChallenge(challenge);
+      } on BiometricSignatureException catch (e) {
+        if (e.requiresReEnrollment) await _resetLocalBiometric(ref);
+        if (!context.mounted) return;
+        showCustomSuccessToast(
+          context: context,
+          message: e.requiresReEnrollment
+              ? "Your biometrics changed on this device. Please sign in with your password and enable biometric login again in settings."
+              : e.message,
+          color: AppColors.instance.error500,
+          icon: Icons.error,
+          iconColors: AppColors.instance.grey200,
+          positionNumber: 70,
+        );
+        return;
+      }
+
+      // 3. The server verifies the signature against the enrolled public key.
+      if (!context.mounted) return;
+      final response = await repository.logIngwithFingerPrintAndFaceID(
+        token: token,
+        email: email,
+        device_token: deviceId,
+        challenge: challenge,
+        signature: signature,
+        context: context,
+      );
 
       if (!context.mounted) return;
 
@@ -1007,6 +1037,10 @@ class FormNotifier extends StateNotifier<FormStates> {
           message: response["message"] ?? "",
         );
       } else {
+        if (response['data']?['biometric_reenrollment_required'] == true) {
+          await _resetLocalBiometric(ref);
+          if (!context.mounted) return;
+        }
         final message = response["message"] ?? "Biometric login failed.";
         updateloginLodaing(false);
         _handleLoginError(context, ref, message);
@@ -8068,7 +8102,6 @@ class FormNotifier extends StateNotifier<FormStates> {
 
     try {
       final token = await ref.watch(accessTokenProvider.future);
-      final deviceToken = await DeviceInfoHelper.getDeviceToken();
       final biometricType = await DeviceInfoHelper.getBiometricType();
       final deviceInfo = await DeviceInfoHelper.getDeviceInfo();
 
@@ -8097,44 +8130,48 @@ class FormNotifier extends StateNotifier<FormStates> {
         return;
       }
 
-      final authenticated = await DeviceInfoHelper.authenticateUser(ref);
-      if (!authenticated) {
-        showCustomSuccessToast(
-          context: context,
-          message: "Authentication cancelled or failed.",
-          color: AppColors.instance.error500,
-          icon: Icons.error,
-          iconColors: AppColors.instance.grey200,
-          positionNumber: 70,
-        );
-        return;
-      }
-
       if (!isBiometricEnabled) {
+        // Creates the device key pair behind a biometric prompt; only the
+        // public key leaves the device.
+        final BiometricEnrollment enrollment;
+        try {
+          enrollment = await BiometricSignatureHelper.enroll();
+        } on BiometricSignatureException catch (e) {
+          if (!context.mounted) return;
+          showCustomSuccessToast(
+            context: context,
+            message: e.message,
+            color: AppColors.instance.error500,
+            icon: Icons.error,
+            iconColors: AppColors.instance.grey200,
+            positionNumber: 70,
+          );
+          return;
+        }
+
+        if (!context.mounted) return;
         final response = await ref
             .read(profileRepositoryProvider)
             .setUpBiometric(
               token: token ?? "",
-              device_token: deviceToken ?? "",
+              device_token: enrollment.deviceId,
               biometricType: biometricType,
               device_name: deviceInfo["device_name"] ?? "",
               os_version: deviceInfo["os_version"] ?? "",
               app_version: deviceInfo["app_version"] ?? "",
+              public_key: enrollment.publicKey,
               context: context,
             );
 
         if (!context.mounted) return;
 
         if (response['status'] == true) {
-          final deviceData = await DeviceInfoHelper.deviceInfo();
-
-          await BiometricSignatureHelper.getOrCreateSignature(
-            uniqueBiometricId: deviceData['device_id'] ?? 'unknown_id',
-          );
-
           await DeviceInfoHelper.saveFirstTimeCheck(false);
           isBiometricEnableds.toggleBiometric(true);
         } else {
+          // The server did not accept the key: do not leave it on the device.
+          await _deleteBiometricKeyKeepEmail(ref);
+          if (!context.mounted) return;
           final message = response['message'] ?? "Biometric setup failed.";
 
           showCustomSuccessToast(
@@ -8177,6 +8214,22 @@ class FormNotifier extends StateNotifier<FormStates> {
     }
   }
 
+  /// Removes the device key and turns the local biometric switch off.
+  Future<void> _resetLocalBiometric(WidgetRef ref) async {
+    await _deleteBiometricKeyKeepEmail(ref);
+    ref.read(biometricPrefProvider.notifier).toggleBiometric(false);
+  }
+
+  /// Deletes the biometric key but keeps the remembered email used on the
+  /// sign-in screen.
+  Future<void> _deleteBiometricKeyKeepEmail(WidgetRef ref) async {
+    final email = await BiometricSignatureHelper.getStoredEmail();
+    await BiometricSignatureHelper.clearIfUserDisables();
+    if (email != null && email.isNotEmpty) {
+      await DeviceInfoHelper.saveUserEmail(email);
+    }
+  }
+
   Future<void> enabletoggle({
     required BuildContext context,
     required bool value,
@@ -8202,6 +8255,8 @@ class FormNotifier extends StateNotifier<FormStates> {
 
       if (response['status'] == true) {
         biometricPref.toggleBiometric(false);
+        await _deleteBiometricKeyKeepEmail(ref);
+        if (!context.mounted) return;
 
         showCustomSuccessToast(
           context: context,

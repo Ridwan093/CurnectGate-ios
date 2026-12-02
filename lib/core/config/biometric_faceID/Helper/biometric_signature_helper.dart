@@ -1,107 +1,152 @@
 import 'dart:convert';
 import 'dart:developer';
-import 'package:crypto/crypto.dart';
+import 'dart:math' show Random;
+
+import 'package:biometric_signature/biometric_signature.dart';
+import 'package:curnectgate/core/local_store/secure_token_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// BiometricSignatureHelper
-/// Handles secure generation and persistence of unique signatures per user/device.
+/// Result of enrolling this device for biometric sign-in.
+class BiometricEnrollment {
+  final String deviceId;
+  final String publicKey;
+
+  const BiometricEnrollment({required this.deviceId, required this.publicKey});
+}
+
+/// Thrown when the biometric prompt is cancelled or the key is unusable.
+class BiometricSignatureException implements Exception {
+  final String message;
+  final BiometricError? code;
+
+  const BiometricSignatureException(this.message, [this.code]);
+
+  /// The key was invalidated (e.g. fingerprints/Face ID changed) or removed.
+  bool get requiresReEnrollment =>
+      code == BiometricError.keyInvalidated ||
+      code == BiometricError.keyNotFound;
+
+  @override
+  String toString() => message;
+}
+
+/// Biometric sign-in backed by a device key pair.
+///
+/// Enrollment creates an ECDSA P-256 key in the Android Keystore / iOS Secure
+/// Enclave that can only be used after a successful biometric prompt. Only the
+/// PUBLIC key is sent to the server. To sign in, the app asks the server for a
+/// one-time challenge and signs it with the private key; the server verifies
+/// the signature. Nothing reusable is stored on the device.
 class BiometricSignatureHelper {
-  // Storage keys
-  static const _signatureKey = "biometric_signature";
-  static const _biometricIdKey = "unique_biometric_id";
-  static const _sharedPrefsEmailKey = "user_email";
+  static final BiometricSignature _plugin = BiometricSignature();
 
-  // Secret key (keep consistent across versions)
-  static const _secretAppKey = "my_super_secret_app_key_v1";
+  static const _keyAlias = 'curnectgate_biometric_login';
+  static const _deviceIdKey = 'biometric_device_id';
+  static const _sharedPrefsEmailKey = 'user_email';
 
-  /// Get existing signature or generate a new one if needed
-  static Future<String> getOrCreateSignature({
-    required String uniqueBiometricId,
+  // Keys written by the previous (insecure) implementation; removed on clear.
+  static const _legacySignatureKey = 'biometric_signature';
+  static const _legacyBiometricIdKey = 'unique_biometric_id';
+
+  /// Random identifier for this installation's biometric key (not the FCM token).
+  static Future<String> getOrCreateDeviceId() async {
+    final existing = await SecureTokenStore.read(_deviceIdKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+
+    final random = Random.secure();
+    final bytes = List<int>.generate(24, (_) => random.nextInt(256));
+    final id = 'bio_${base64UrlEncode(bytes).replaceAll('=', '')}';
+    await SecureTokenStore.write(_deviceIdKey, id);
+    return id;
+  }
+
+  static Future<String?> getDeviceId() => SecureTokenStore.read(_deviceIdKey);
+
+  /// Creates (or replaces) the biometric-protected key pair. Shows the biometric prompt.
+  static Future<BiometricEnrollment> enroll({
+    String promptMessage = 'Confirm to enable biometric sign-in',
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final email = prefs.getString(_sharedPrefsEmailKey);
+    final result = await _plugin.createKeys(
+      keyAlias: _keyAlias,
+      keyFormat: KeyFormat.pem,
+      promptMessage: promptMessage,
+      config: CreateKeysConfig(
+        signatureType: SignatureType.ecdsa,
+        enforceBiometric: true,
+        setInvalidatedByBiometricEnrollment: true,
+        useDeviceCredentials: false,
+        enableDecryption: false,
+        failIfExists: false,
+      ),
+    );
 
-    if (email == null || email.isEmpty) {
-      throw Exception("No user email found in SharedPreferences");
+    final publicKey = result.publicKey;
+    if (publicKey == null || publicKey.isEmpty) {
+      throw BiometricSignatureException(
+        result.code == BiometricError.userCanceled
+            ? 'Biometric setup was cancelled.'
+            : 'Could not create a secure biometric key on this device.',
+        result.code,
+      );
     }
 
-    final existingSignature = prefs.getString(_signatureKey);
-    final savedEmail = prefs.getString(_sharedPrefsEmailKey);
-    final savedId = prefs.getString(_biometricIdKey);
-
-    // Check if all identifiers match
-    if (existingSignature != null &&
-        savedEmail == email &&
-        savedId == uniqueBiometricId) {
-      return existingSignature;
-    }
-
-    // Generate new one when not found or mismatched
-    return await _refreshForUser(
-      email: email,
-      uniqueBiometricId: uniqueBiometricId,
+    return BiometricEnrollment(
+      deviceId: await getOrCreateDeviceId(),
+      publicKey: publicKey,
     );
   }
 
-  /// Generate and persist a new HMAC-SHA256 signature
-  static Future<String> _refreshForUser({
-    required String email,
-    required String uniqueBiometricId,
+  /// Signs a server challenge. Shows the biometric prompt.
+  static Future<String> signChallenge(
+    String challenge, {
+    String promptMessage = 'Sign in to CurnectGate',
   }) async {
-    final prefs = await SharedPreferences.getInstance();
+    final result = await _plugin.createSignature(
+      payload: challenge,
+      keyAlias: _keyAlias,
+      signatureFormat: SignatureFormat.base64,
+      promptMessage: promptMessage,
+    );
 
-    final rawData = "$email|$uniqueBiometricId|$_secretAppKey";
-    final bytes = utf8.encode(rawData);
-    final key = utf8.encode(_secretAppKey);
-
-    final hmac = Hmac(sha256, key);
-    final digest = hmac.convert(bytes);
-    final signature = base64UrlEncode(digest.bytes);
-
-    await prefs.setString(_signatureKey, signature);
-    await prefs.setString(_biometricIdKey, uniqueBiometricId);
-    await prefs.setString(_sharedPrefsEmailKey, email);
-
+    final signature = result.signature;
+    if (signature == null || signature.isEmpty) {
+      throw BiometricSignatureException(
+        result.code == BiometricError.userCanceled
+            ? 'Biometric authentication was cancelled.'
+            : 'Biometric authentication failed.',
+        result.code,
+      );
+    }
     return signature;
   }
 
-  /// Retrieve current stored signature (if any)
-  static Future<String?> getStoredSignature() async {
-    final prefs = await SharedPreferences.getInstance();
-    final signature = prefs.getString(_signatureKey);
-    return signature;
+  static Future<bool> hasKey() async {
+    try {
+      return await _plugin.biometricKeyExists(
+        keyAlias: _keyAlias,
+        checkValidity: true,
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// Retrieve stored email
+  /// Retrieve stored email (used to pre-fill biometric sign-in)
   static Future<String?> getStoredEmail() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_sharedPrefsEmailKey);
   }
 
-  /// Retrieve stored biometric ID
-  static Future<String?> getStoredBiometricId() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_biometricIdKey);
-  }
-
-  /// Clear biometric data (for logout or disable)
+  /// Clear biometric data (when the user disables biometrics or must re-enrol)
   static Future<void> clearIfUserDisables() async {
+    try {
+      await _plugin.deleteKeys(keyAlias: _keyAlias);
+    } catch (_) {}
+    await SecureTokenStore.delete(_deviceIdKey);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_signatureKey);
-    await prefs.remove(_biometricIdKey);
+    await prefs.remove(_legacySignatureKey);
+    await prefs.remove(_legacyBiometricIdKey);
     await prefs.remove(_sharedPrefsEmailKey);
-    log("Cleared all biometric signature data");
-  }
-
-  /// Debug helper: inspect stored values
-  static Future<Map<String, String?>> debugData() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = {
-      "signature": prefs.getString(_signatureKey),
-      "email": prefs.getString(_sharedPrefsEmailKey),
-      "biometric_id": prefs.getString(_biometricIdKey),
-    };
-    log("Debug Data: $data");
-    return data;
+    log("Cleared biometric key and device data");
   }
 }

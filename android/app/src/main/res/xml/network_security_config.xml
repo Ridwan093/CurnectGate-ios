@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
+    <!-- HTTPS only for every host (also the Android default for targetSdk 28+). -->
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!-- Legacy exception: some older media records may hold http:// Cloudinary URLs.
+         The backend stores secure (https) URLs; remove this block once old records
+         are confirmed migrated so the app is HTTPS-only everywhere. -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">res.cloudinary.com</domain>
     </domain-config>

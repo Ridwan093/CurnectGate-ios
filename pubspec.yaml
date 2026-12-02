@@ -58,6 +58,8 @@ dependencies:
   pdf: ^3.11.3
   upgrader: ^12.5.0
   flutter_dotenv: ^6.0.1
+  biometric_signature: ^13.3.0
+  flutter_secure_storage: ^10.3.4
 dev_dependencies:
   flutter_test:
     sdk: flutter

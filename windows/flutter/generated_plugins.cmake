@@ -3,10 +3,12 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  biometric_signature
   connectivity_plus
   file_selector_windows
   firebase_core
   flutter_localization
+  flutter_secure_storage_windows
   local_auth_windows
   pdfx
   permission_handler_windows

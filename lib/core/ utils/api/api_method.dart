@@ -2677,11 +2677,13 @@ class AppApiMethod {
     required String device_name,
     required String os_version,
     required String app_version,
+    required String public_key,
     required BuildContext context,
   }) async {
     final Map<String, dynamic> requestData = {
       "device_token": device_token,
       "biometric_type": biometricType,
+      "public_key": public_key,
       "device_info": {
         "device_name": device_name,
         "os_version": os_version,
@@ -2760,45 +2762,52 @@ class AppApiMethod {
     }
   }
 
+  /// Removes this device's push token from the account (called on sign-out,
+  /// while the session is still valid) so it stops receiving notifications.
   Future<Map<String, dynamic>> removedDeviceTokens({
     required Map<String, dynamic> requestData,
     required BuildContext context,
   }) async {
-    
-    try {
-      final response = await _dio.delete(
-        removedDeviceToken,
-        data: requestData,
-        options: Options(validateStatus: (status) => status! < 500),
-      );
-      return response.data;
-    } on DioException {
-      showCustomSuccessToast(
-        context: context,
-        message: "",
-        color: AppColors.instance.teal400,
-        icon: Icons.close,
-        iconColors: AppColors.instance.grey200,
-        positionNumber: 70,
-      );
-      rethrow;
+    final pushToken = requestData['token']?.toString() ?? '';
+    if (pushToken.isEmpty) {
+      return {'status': true, 'message': 'No push token on this device'};
     }
+
+    final response = await _dio.post(
+      unregisterDeviceToken,
+      data: {'token': pushToken},
+      options: Options(validateStatus: (status) => status! < 500),
+    );
+    return response.data;
+  }
+
+  /// Asks the server for a one-time challenge to sign with the biometric key.
+  Future<Map<String, dynamic>> requestBiometricChallenge({
+    required String email,
+    required String device_token,
+  }) async {
+    final response = await _dio.post(
+      biometricChallenge,
+      data: {"email": email, "device_token": device_token},
+      options: Options(validateStatus: (status) => status! < 500),
+    );
+    return response.data;
   }
 
   Future<Map<String, dynamic>> logIngwithFingerPrintAndFaceID({
     required String token,
     required String device_token,
-    required String biometric_signature,
+    required String challenge,
+    required String signature,
     required String email,
     required BuildContext context,
   }) async {
     final Map<String, dynamic> requestData = {
       "email": email,
       "device_token": device_token,
-      "biometric_signature": biometric_signature,
+      "challenge": challenge,
+      "signature": signature,
     };
-
-   
 
     try {
       final response = await _dio.post(
@@ -2815,9 +2824,7 @@ class AppApiMethod {
         await SharedPrefsService().saveSessionCookie(cookieString);
       }
       return response.data;
-    } on DioException catch (e) {
-      print(" [PUSH DEBUG] Biometric Login Error: ${e.message}");
-      print(" [PUSH DEBUG] Biometric Login Error Data: ${e.response?.data}");
+    } on DioException {
       rethrow;
     }
   }

@@ -70,6 +70,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'User_localdata_provider.dart';
+import 'secure_token_store.dart';
 
 final accessTokenProvider = FutureProvider.autoDispose<String?>((ref) async {
   final authData = await SharedPrefsService().getAuthData();
@@ -1291,13 +1292,32 @@ class SharedPrefsService {
   }
 
   Future<void> saveSessionCookie(String cookie) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('session_cookie', cookie);
+    await SecureTokenStore.write(SecureTokenStore.sessionCookieKey, cookie);
   }
 
   Future<String?> getSessionCookie() async {
+    return _readSecretWithLegacyMigration(
+      SecureTokenStore.sessionCookieKey,
+      'session_cookie',
+    );
+  }
+
+  /// Reads a secret from the keystore; if an older install still has it in
+  /// SharedPreferences, moves it into the keystore and deletes the plain copy.
+  static Future<String?> _readSecretWithLegacyMigration(
+    String secureKey,
+    String legacyPrefsKey,
+  ) async {
+    final value = await SecureTokenStore.read(secureKey);
+    if (value != null && value.isNotEmpty) return value;
+
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('session_cookie');
+    final legacy = prefs.getString(legacyPrefsKey);
+    if (legacy == null || legacy.isEmpty) return value;
+
+    await SecureTokenStore.write(secureKey, legacy);
+    await prefs.remove(legacyPrefsKey);
+    return legacy;
   }
 
   /// Deletes the saved copy of a feature's data once the server reports that the
@@ -1325,23 +1345,26 @@ class SharedPrefsService {
     RestrictedFeatures.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove("session_token");
+    await SecureTokenStore.delete(SecureTokenStore.sessionTokenKey);
   }
 
   Future<void> saveUserToken(String cookie) async {
     // A new session may be a different member: drop the previous restrictions
     RestrictedFeatures.clear();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('session_token', cookie);
+    await SecureTokenStore.write(SecureTokenStore.sessionTokenKey, cookie);
   }
 
   Future<String?> getUserToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('session_token');
+    return _readSecretWithLegacyMigration(
+      SecureTokenStore.sessionTokenKey,
+      'session_token',
+    );
   }
 
   static Future<void> clearSessionCookie() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove("session_cookie");
+    await SecureTokenStore.delete(SecureTokenStore.sessionCookieKey);
   }
 
   static Future<void> clearLiveResultSummary() async {
@@ -1549,7 +1572,16 @@ class SharedPrefsService {
 
   Future<void> saveAuthData(Map<String, dynamic> data) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyAuthData, jsonEncode(data));
+    // The bearer token goes to the platform keystore; the rest of the sign-in
+    // payload (profile data) stays in ordinary preferences.
+    if (data.containsKey('access_token')) {
+      await SecureTokenStore.write(
+        SecureTokenStore.accessTokenKey,
+        data['access_token']?.toString(),
+      );
+    }
+    final withoutToken = Map<String, dynamic>.from(data)..remove('access_token');
+    await prefs.setString(_keyAuthData, jsonEncode(withoutToken));
     // A new sign-in loads its estate's timezone and currency straight away
     // (in the background), not only when the payment screen opens.
     EstateCurrency.load(data['access_token']?.toString());
@@ -1604,7 +1636,25 @@ class SharedPrefsService {
   Future<Map<String, dynamic>?> getAuthData() async {
     final prefs = await SharedPreferences.getInstance();
     final data = prefs.getString(_keyAuthData);
-    return data != null ? jsonDecode(data) : null;
+    if (data == null) return null;
+
+    final Map<String, dynamic> authData = jsonDecode(data);
+
+    // Installs from before secure storage kept the token inside this JSON:
+    // move it into the keystore once and rewrite the preferences without it.
+    final legacyToken = authData['access_token']?.toString();
+    if (legacyToken != null && legacyToken.isNotEmpty) {
+      await SecureTokenStore.write(SecureTokenStore.accessTokenKey, legacyToken);
+      final withoutToken = Map<String, dynamic>.from(authData)
+        ..remove('access_token');
+      await prefs.setString(_keyAuthData, jsonEncode(withoutToken));
+      return authData;
+    }
+
+    // Callers still read authData['access_token']; supply it from the keystore.
+    authData['access_token'] =
+        await SecureTokenStore.read(SecureTokenStore.accessTokenKey);
+    return authData;
   }
 
   Future<void> clearAuthData() async {
@@ -1674,5 +1724,7 @@ class SharedPrefsService {
     clearChatCount();
     await prefs.remove(_medialUrl);
     await prefs.remove(_keyAuthData);
+    // Bearer token, session token and session cookie live in the keystore.
+    await SecureTokenStore.clearAll();
   }
 }
