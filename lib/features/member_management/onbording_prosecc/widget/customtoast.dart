@@ -8,7 +8,7 @@ void showCustomSuccessToast({
   required IconData icon,
   required Color iconColors,
   required int positionNumber,
-  int maxLines = 3, // Maximum lines before text is truncated
+  // Null allows unlimited lines so full message is shown
   Duration? duration, // Allow custom duration
 }) {
   final overlay = Overlay.of(context);
@@ -19,8 +19,9 @@ void showCustomSuccessToast({
     fontSize: 14,
   );
 
- 
-  final screenWidth = MediaQuery.of(context).size.width;
+  final mediaQuery = MediaQuery.of(context);
+  final screenWidth = mediaQuery.size.width;
+  final maxToastHeight = mediaQuery.size.height * 0.6;
 
   final overlayEntry = OverlayEntry(
     builder: (context) => Positioned(
@@ -34,6 +35,7 @@ void showCustomSuccessToast({
             constraints: BoxConstraints(
               maxWidth: screenWidth * 0.8,
               minWidth: screenWidth * 0.3,
+              maxHeight: maxToastHeight,
             ),
             child: AnimatedSize(
               duration: const Duration(milliseconds: 200),
@@ -53,22 +55,25 @@ void showCustomSuccessToast({
                     ),
                   ],
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(icon, color: iconColors, size: 20),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        message,
-                        style: textStyle,
-                        textAlign: TextAlign.center,
-                        maxLines: maxLines,
-                        overflow: TextOverflow.ellipsis,
+                child: SingleChildScrollView(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, color: iconColors, size: 20),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          message,
+                          style: textStyle,
+                          textAlign: TextAlign.center,
+                          // maxLines: maxLines,
+                          // overflow:
+                          //     maxLines != null ? TextOverflow.ellipsis : null,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -81,8 +86,14 @@ void showCustomSuccessToast({
   overlay.insert(overlayEntry);
 
   // Calculate duration based on word count if not specified
-  final toastDuration = duration ?? 
-      Duration(seconds: (2 + (message.split(' ').length / 5)).round().clamp(2, 5));
+  final toastDuration = duration ??
+      Duration(
+        seconds: (2 + (message.split(' ').length / 5)).round().clamp(2, 8),
+      );
 
-  Future.delayed(toastDuration, overlayEntry.remove);
+  Future.delayed(toastDuration, () {
+    if (overlayEntry.mounted) {
+      overlayEntry.remove();
+    }
+  });
 }
