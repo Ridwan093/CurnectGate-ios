@@ -77,7 +77,7 @@ class PreferencesScreen extends ConsumerWidget {
     }
 
     addIfPresent(prefs.currency, 'currency');
-    addIfPresent(prefs.language, 'language');
+    // addIfPresent(prefs.language, 'language');
     addIfPresent(prefs.dateFormat, 'date_format');
     addIfPresent(prefs.timezone, 'timezone');
 

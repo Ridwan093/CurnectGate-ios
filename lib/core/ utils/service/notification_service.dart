@@ -1,6 +1,7 @@
 import 'dart:developer';
 import 'dart:io';
 
+import 'package:curnectgate/firebase_options.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -22,14 +23,23 @@ class NotificationService {
   Future<void> initBackground() async {
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
+    const DarwinInitializationSettings initializationSettingsIOS =
+        DarwinInitializationSettings();
     const InitializationSettings initializationSettings =
-        InitializationSettings(android: initializationSettingsAndroid);
+        InitializationSettings(
+          android: initializationSettingsAndroid,
+          iOS: initializationSettingsIOS,
+        );
     await _localNotifications.initialize(initializationSettings);
   }
 
   /// Initialize Firebase Messaging + Local Notifications for foreground
   Future<void> initialize() async {
-    await Firebase.initializeApp();
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+    }
 
     await _requestPermissions();
     await _initializeLocalNotifications();
@@ -49,6 +59,9 @@ class NotificationService {
       if (Platform.isIOS) {
         final apnsToken = await _messaging.getAPNSToken();
         log('[DEVICE APNS TOKEN]: $apnsToken');
+        if (apnsToken == null) {
+          return;
+        }
       }
       final fcmToken = await _messaging.getToken();
       log(' [DEVICE FCM TOKEN]: $fcmToken');
@@ -178,6 +191,7 @@ class NotificationService {
     );
 
     final iosDetails = _getIOSDetails(
+      type: type,
       byPassSetting: byPassSetting,
       isAmber: isAmber,
       priority: priority,
@@ -336,6 +350,7 @@ class NotificationService {
   }
 
   DarwinNotificationDetails _getIOSDetails({
+    required String type,
     required String isAmber,
     required String byPassSetting,
     required String priority,
@@ -346,6 +361,8 @@ class NotificationService {
     final bool isUrgentAmber = isAmberTrue && priorityLower == "urgent";
     final bool isHighAmber = isAmberTrue && priorityLower == "high";
     final bool isplaySound = playsound.toLowerCase() == "true";
+    final bool isStandardType =
+        type == 'payment' || type == 'chat' || type == 'reminder';
 
     InterruptionLevel level = InterruptionLevel.active;
     if (isUrgentAmber) {
@@ -357,8 +374,8 @@ class NotificationService {
     return DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
-      presentSound: isplaySound,
-      sound: "amber_alert.caf",
+      presentSound: isStandardType ? true : isplaySound,
+      sound: (!isStandardType && isplaySound) ? "amber_urgent.caf" : null,
       interruptionLevel: level,
       categoryIdentifier: isUrgentAmber ? 'AMBER_CATEGORY' : null,
     );

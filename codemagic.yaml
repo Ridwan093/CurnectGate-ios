@@ -37,7 +37,8 @@ workflows:
           security cms -D -i /tmp/profile.mobileprovision > /tmp/profile.plist
           UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" /tmp/profile.plist)
           PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" /tmp/profile.plist)
-          echo "Profile: $PROFILE_NAME ($UUID)"
+          APS_ENV=$(/usr/libexec/PlistBuddy -c "Print Entitlements:aps-environment" /tmp/profile.plist 2>/dev/null || echo "MISSING")
+          echo "Profile: $PROFILE_NAME ($UUID) | aps-environment: $APS_ENV"
 
           # Step 6: Patch project
           PROJECT=ios/Runner.xcodeproj/project.pbxproj

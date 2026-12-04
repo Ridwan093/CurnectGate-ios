@@ -38,7 +38,7 @@ class Memberlist extends ConsumerWidget {
           showUserBottomSheet(
             context: context,
             headertitle: userinfo.fullName ?? "",
-            headersubtitle: userinfo.role ?? "",
+            headersubtitle: userinfo.role?.toLowerCase().replaceAll("_", " ") ?? "",
             ref: ref,
             bottom: BottomSheetView.permissions,
             id: userinfo.id,

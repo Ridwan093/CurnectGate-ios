@@ -1,6 +1,10 @@
-import 'package:curnectgate/core/config/app_env.dart';
-import 'package:curnectgate/core/config/estate_currency.dart';
+import 'dart:async';
 import 'dart:developer';
+import 'dart:io';
+
+import 'package:curnectgate/core/config/app_env.dart';
+import 'package:curnectgate/core/config/biometric_faceID/Helper/device_info_helper.dart';
+import 'package:curnectgate/core/config/estate_currency.dart';
 
 import 'package:curnectgate/core/%20utils/service/app_lifecycle_service.dart';
 import 'package:curnectgate/core/%20utils/service/notification_service.dart';
@@ -11,6 +15,7 @@ import 'package:curnectgate/core/navigation/app_rout.dart';
 import 'package:curnectgate/core/style/colors.dart';
 import 'package:curnectgate/features/chat/data/hive_migration.dart';
 import 'package:curnectgate/features/chat/services/reverb_service.dart';
+import 'package:curnectgate/features/member_management/profile_form/provider/form_provider.dart';
 import 'package:curnectgate/features/signOut/errorWidget/sesional_expired.dart';
 import 'package:curnectgate/firebase_options.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -24,10 +29,17 @@ import 'package:upgrader/upgrader.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  await Firebase.initializeApp();
+  if (Firebase.apps.isEmpty) {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  }
+  // On iOS, messages containing a notification payload are displayed natively by APNs.
+  if (Platform.isIOS && message.notification != null) {
+    return;
+  }
   final notificationService = NotificationService();
-  await notificationService
-      .initBackground(); // rename your initBackground to this
+  await notificationService.initBackground();
   await notificationService.showLocalNotification(message);
 }
 
@@ -99,6 +111,7 @@ class MyApp extends ConsumerStatefulWidget {
 
 class _MyAppState extends ConsumerState<MyApp> {
   late AppLifecycleService _lifecycleService;
+  StreamSubscription<String>? _tokenRefreshSub;
 
   @override
   void initState() {
@@ -106,10 +119,37 @@ class _MyAppState extends ConsumerState<MyApp> {
     // Create service with ref
 
     _lifecycleService = AppLifecycleService(ref);
+    _tokenRefreshSub = FirebaseMessaging.instance.onTokenRefresh.listen((
+      newToken,
+    ) {
+      _syncDeviceTokenSilently(overrideToken: newToken);
+    });
+    _syncDeviceTokenSilently();
+  }
+
+  Future<void> _syncDeviceTokenSilently({String? overrideToken}) async {
+    try {
+      final authData = await SharedPrefsService().getAuthData();
+      final accessToken = authData?['access_token']?.toString() ?? '';
+      if (accessToken.isEmpty) return;
+
+      final data = await DeviceInfoHelper.deviceInfo(
+        overrideToken: overrideToken,
+      );
+      final fcmToken = data['token']?.toString() ?? '';
+      if (fcmToken.isEmpty) return;
+
+      await ref
+          .read(profileRepositoryProvider)
+          .registerDeviceTokens(requestData: data);
+    } catch (e) {
+      log('Silent device token sync failed: $e');
+    }
   }
 
   @override
   void dispose() {
+    _tokenRefreshSub?.cancel();
     _lifecycleService.dispose();
     super.dispose();
   }

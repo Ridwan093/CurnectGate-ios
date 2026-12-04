@@ -1074,6 +1074,12 @@ class FormNotifier extends StateNotifier<FormStates> {
   }) async {
     try {
       final data = await DeviceInfoHelper.deviceInfo();
+      final fcmToken = data["token"]?.toString() ?? "";
+      if (fcmToken.isEmpty) {
+        // APNs/FCM token is not ready yet; onTokenRefresh / startup sync will register it.
+        log("Device FCM token unavailable at login; deferring registration.");
+        return false;
+      }
 
       final response = await ref
           .read(profileRepositoryProvider)
@@ -1137,7 +1143,7 @@ class FormNotifier extends StateNotifier<FormStates> {
     await prefs.saveAuthData(data);
 
     if (token != null) {
-      prefs.saveUserToken(token);
+      await prefs.saveUserToken(token);
     }
 
     final firstName = user['firstname'];

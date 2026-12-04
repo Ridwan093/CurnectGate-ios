@@ -14,15 +14,19 @@ class DeviceInfoHelper {
   static Future<String?> getDeviceToken() async {
     try {
       if (Platform.isIOS) {
-        // In production, APNs token can sometimes take a second to generate.
-        // If we request the FCM token before APNs is ready, it might fail or return a bad token.
+        // Wait up to ~10 seconds for APNs to deliver the device token so
+        // FirebaseMessaging.getToken() does not throw apns-token-not-set.
         String? apnsToken = await FirebaseMessaging.instance.getAPNSToken();
-        if (apnsToken == null) {
-          await Future.delayed(const Duration(seconds: 2));
+        for (int i = 0; i < 10 && apnsToken == null; i++) {
+          await Future.delayed(const Duration(seconds: 1));
           apnsToken = await FirebaseMessaging.instance.getAPNSToken();
         }
+        if (apnsToken == null) {
+          return null;
+        }
       }
-      return await FirebaseMessaging.instance.getToken();
+      final token = await FirebaseMessaging.instance.getToken();
+      return (token != null && token.isNotEmpty) ? token : null;
     } catch (e) {
       return null;
     }
@@ -154,10 +158,13 @@ class DeviceInfoHelper {
     };
   }
 
-  static Future<Map<String, dynamic>> deviceInfo() async {
+  static Future<Map<String, dynamic>> deviceInfo({String? overrideToken}) async {
     final deviceInfo = DeviceInfoPlugin();
     final packageInfo = await PackageInfo.fromPlatform();
-    final token = await getDeviceToken();
+    final token =
+        (overrideToken != null && overrideToken.isNotEmpty)
+            ? overrideToken
+            : await getDeviceToken();
     String deviceId = '';
     String deviceType = '';
     String platform = '';

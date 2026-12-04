@@ -2737,7 +2737,7 @@ class AppApiMethod {
 
   Future<Map<String, dynamic>> registerDeviceTokens({
     required Map<String, dynamic> requestData,
-    required BuildContext context,
+    BuildContext? context,
   }) async {
     try {
       log(requestData.toString());
@@ -2750,14 +2750,16 @@ class AppApiMethod {
 
       return response.data;
     } on DioException {
-      showCustomSuccessToast(
-        context: context,
-        message: "",
-        color: AppColors.instance.teal400,
-        icon: Icons.close,
-        iconColors: AppColors.instance.grey200,
-        positionNumber: 70,
-      );
+      if (context != null && context.mounted) {
+        showCustomSuccessToast(
+          context: context,
+          message: "",
+          color: AppColors.instance.teal400,
+          icon: Icons.close,
+          iconColors: AppColors.instance.grey200,
+          positionNumber: 70,
+        );
+      }
       rethrow;
     }
   }

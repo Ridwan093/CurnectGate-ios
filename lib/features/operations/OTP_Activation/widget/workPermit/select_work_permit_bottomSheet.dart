@@ -47,8 +47,9 @@ class SelectpermitBottomsheet extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 4),
+
               Text(
-                "Authorize guests or family members to bring out listed items.",
+                "List items to be taken out",
                 style: TextStyle(
                   fontFamily: FontFamilies.interDisplay,
                   fontSize: 12,

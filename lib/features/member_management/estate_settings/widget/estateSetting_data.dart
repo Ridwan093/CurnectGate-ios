@@ -2,6 +2,7 @@ import 'package:curnectgate/core/appErrorBody/LoadingState.dart';
 import 'package:curnectgate/core/appErrorBody/buildEmptyBody.dart';
 import 'package:curnectgate/core/appErrorBody/buildErroUl.dart';
 import 'package:curnectgate/core/appErrorBody/expireSessionBody.dart';
+import 'package:curnectgate/core/appErrorBody/restricted_access.dart';
 import 'package:curnectgate/core/style/colors.dart';
 import 'package:curnectgate/features/member_management/estate_settings/provider/getProvider.dart';
 import 'package:flutter/material.dart';
@@ -28,7 +29,7 @@ class EstateSettingsDatas<T> extends ConsumerWidget {
           if (userData != null) {
             return builder(context, userData as T);
           } else {
-            return EmptyBodys(message: "No estate settings available.");
+            return EmptyBodys(message: "No emergency contacts available.");
           }
         },
         loading: () {
@@ -41,8 +42,20 @@ class EstateSettingsDatas<T> extends ConsumerWidget {
         },
         error: (error, stack) {
           try {
-            // Handle session expiration
-            if (error.toString().contains("Unauthorized")) {
+            if (PermissionDeniedException.isRestriction(error)) {
+              return Builderroul(
+                error: error.toString(),
+                onTap:
+                    () => ref
+                        .read(emergencyProvider.notifier)
+                        .refreshEstateSettings(context, ref),
+                firstMessage: "Failed to load emergency contacts.",
+                isBottomSheet: true,
+              );
+            }
+
+            // Handle actual 401 session expiration only (not 403 permission errors)
+            if (error.toString().contains("Unauthorized. Please log in again.")) {
               return Expiresessionbody();
             }
 
@@ -60,6 +73,7 @@ class EstateSettingsDatas<T> extends ConsumerWidget {
                       .read(emergencyProvider.notifier)
                       .refreshEstateSettings(context, ref),
               firstMessage: "Failed to load emergency contacts.",
+              isBottomSheet: true,
             );
           } catch (e) {
             return Builderroul(
@@ -69,6 +83,7 @@ class EstateSettingsDatas<T> extends ConsumerWidget {
                       .read(emergencyProvider.notifier)
                       .refreshEstateSettings(context, ref),
               firstMessage: "Failed to load emergency contacts.",
+              isBottomSheet: true,
             );
           }
         },
