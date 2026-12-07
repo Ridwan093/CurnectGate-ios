@@ -88,7 +88,7 @@ class _SubmitPermitBottomSheetState
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Grant access for guests and family',
+                          'List items to be taken out',
                           style: TextStyle(
                             fontFamily: FontFamilies.interDisplay,
                             fontSize: 13,
