@@ -3006,12 +3006,18 @@ class AppApiMethod {
   /// returns the Paystack checkout link, reference and totals.
   Future<Map<String, dynamic>> startWalletFundingCheckout({
     required double amount,
+    CancelToken? cancelToken,
   }) async {
     try {
       final response = await _dio.post(
         startFundWalletCheckout,
         data: {"amount": amount, "payment_gateway": "paystack"},
-        options: Options(validateStatus: (status) => status! < 500),
+        cancelToken: cancelToken,
+        options: Options(
+          validateStatus: (status) => status! < 500,
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
       );
       return Map<String, dynamic>.from(response.data as Map);
     } on DioException {

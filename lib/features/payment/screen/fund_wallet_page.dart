@@ -109,6 +109,7 @@ class _FundWalletPageState extends ConsumerState<FundWalletPage>
 
   @override
   void dispose() {
+    PaystackService().cancelPending();
     _ctrl.dispose();
     _fadeCtrl.dispose();
     _chipCtrl.dispose();

@@ -21,6 +21,18 @@ class PaystackService {
   PaystackService._internal();
 
   bool _starting = false;
+  CancelToken? _checkoutCancelToken;
+  int _checkoutRequestId = 0;
+
+  /// Cancels any in-flight checkout initialization and unlocks the button when
+  /// the user closes the bottom sheet or leaves the Fund Wallet page.
+  void cancelPending() {
+    if (_checkoutCancelToken != null && !_checkoutCancelToken!.isCancelled) {
+      _checkoutCancelToken!.cancel('User closed checkout');
+    }
+    _checkoutCancelToken = null;
+    _starting = false;
+  }
 
   /// Starts a top-up of [amount] (what the resident wants added to the
   /// wallet, before the estate's fee) in the estate's currency.
@@ -42,13 +54,19 @@ class PaystackService {
   }) async {
     if (_starting) return;
     _starting = true;
+    final int requestId = ++_checkoutRequestId;
+    final cancelToken = CancelToken();
+    _checkoutCancelToken = cancelToken;
 
     final form = ref.read(formProvider.notifier);
 
     try {
       final response = await ref
           .read(profileRepositoryProvider)
-          .startWalletFundingCheckout(amount: amount);
+          .startWalletFundingCheckout(
+            amount: amount,
+            cancelToken: cancelToken,
+          );
 
       if (!context.mounted) return;
 
@@ -63,7 +81,11 @@ class PaystackService {
             builder: (_) => const PaymentNotAvailableDialog(),
           );
         } else {
-          _toast(context, message.isNotEmpty ? message : 'Unable to start the payment.');
+          _toast(
+            context,
+            message.isNotEmpty ? message : 'Unable to start the payment.',
+          );
+          // log(message.toString());
         }
         return;
       }
@@ -71,7 +93,8 @@ class PaystackService {
       final authorizationUrl = (data['authorization_url'] ?? '').toString();
       final serverReference = (data['reference'] ?? '').toString();
       final total = double.tryParse('${data['total_amount']}') ?? amount;
-      final chargeCurrency = (data['currency'] ?? EstateCurrency.code).toString();
+      final chargeCurrency =
+          (data['currency'] ?? EstateCurrency.code).toString();
       final callbackUrl = (data['callback_url'] ?? '').toString();
 
       if (authorizationUrl.isEmpty || serverReference.isEmpty) {
@@ -107,15 +130,25 @@ class PaystackService {
         },
       );
     } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        debugPrint('Paystack checkout cancelled by user');
+        return;
+      }
       debugPrint('Paystack checkout error: $e');
       if (context.mounted) {
-        _toast(context, 'Network unavailable. Please check your internet connection.');
+        _toast(
+          context,
+          'Network unavailable. Please check your internet connection.',
+        );
       }
     } catch (e) {
       debugPrint('Paystack error: $e');
       if (context.mounted) _toast(context, 'Unable to start the payment.');
     } finally {
-      _starting = false;
+      if (requestId == _checkoutRequestId) {
+        _checkoutCancelToken = null;
+        _starting = false;
+      }
     }
   }
 

@@ -2,6 +2,7 @@ import 'package:curnectgate/core/config/estate_currency.dart';
 import 'package:curnectgate/core/style/colors.dart';
 import 'package:curnectgate/core/style/fontStyle.dart';
 import 'package:curnectgate/features/payment/state_model/payment_model/history_model/transaction_item.dart';
+import 'package:curnectgate/features/payment/widget/recipt/recipt_color.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:curnectgate/core/config/estate_time.dart';
@@ -19,6 +20,7 @@ class PaymentReceiptCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final receipt = tx.receipt;
+    final statusStyle = ReceiptStatusStyle.from(tx.status);
 
     return Container(
       width: 340,
@@ -31,17 +33,17 @@ class PaymentReceiptCard extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            /// SUCCESS ICON
+            /// STATUS ICON
             Container(
               height: 60,
               width: 60,
-              decoration: const BoxDecoration(
-                color: Color(0xFFE8F7EE),
+              decoration: BoxDecoration(
+                color: statusStyle.color.withOpacity(0.12),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.check_circle,
-                color: Colors.green,
+              child: Icon(
+                statusStyle.icon,
+                color: statusStyle.color,
                 size: 36,
               ),
             ),
@@ -49,7 +51,7 @@ class PaymentReceiptCard extends StatelessWidget {
             const SizedBox(height: 12),
 
             Text(
-              "Payment Successful",
+              "Payment ${statusStyle.label}",
               style: TextStyle(
                 fontSize: 18,
                 fontFamily: FontFamilies.interDisplay,
@@ -72,6 +74,7 @@ class PaymentReceiptCard extends StatelessWidget {
             const SizedBox(height: 20),
             const Divider(),
 
+            _row("Status", statusStyle.label),
             _row("Reference", tx.transactionReference ?? "-"),
             _row("Payment Method", _methodLabel(tx)),
             _row("Gateway", tx.paymentGateway ?? "-"),

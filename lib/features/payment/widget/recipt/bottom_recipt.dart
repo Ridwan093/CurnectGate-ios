@@ -6,6 +6,7 @@ import 'package:curnectgate/core/style/fontStyle.dart';
 import 'package:curnectgate/features/payment/services/recipt_service.dart';
 import 'package:curnectgate/features/payment/state_model/payment_model/history_model/transaction_item.dart';
 import 'package:curnectgate/features/payment/widget/recipt/recip_card.dart';
+import 'package:curnectgate/features/payment/widget/recipt/recipt_color.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:screenshot/screenshot.dart';
@@ -29,7 +30,9 @@ class _PaymentReceiptSheetState extends State<PaymentReceiptSheet> {
   @override
   void initState() {
     super.initState();
-    _confetti.play();
+    if (ReceiptStatusStyle.from(widget.tx.status).label == "Successful") {
+      _confetti.play();
+    }
   }
 
   @override

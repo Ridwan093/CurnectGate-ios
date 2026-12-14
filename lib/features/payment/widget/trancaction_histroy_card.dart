@@ -1,149 +1,188 @@
 import 'package:curnectgate/core/config/estate_currency.dart';
+import 'package:curnectgate/core/config/estate_time.dart';
+import 'package:curnectgate/core/constants/asset_paths.dart';
 import 'package:curnectgate/core/style/colors.dart';
 import 'package:curnectgate/core/style/fontStyle.dart';
 import 'package:curnectgate/features/payment/services/recipt_service.dart';
 import 'package:curnectgate/features/payment/state_model/payment_model/history_model/transaction_item.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:curnectgate/core/config/estate_time.dart';
 
 class TransactionCard extends StatelessWidget {
   final TransactionItem transaction;
 
   const TransactionCard({super.key, required this.transaction});
 
-  Color _getStatusColor(String status) {
+  static Color _getStatusColor(String status) {
     switch (status.toLowerCase()) {
       case 'success':
       case 'successful':
       case 'paid':
+      case 'completed':
         return AppColors.instance.teal500;
       case 'failed':
       case 'cancelled':
+      case 'error':
         return AppColors.instance.error600;
       case 'pending':
+      case 'processing':
         return AppColors.instance.yellow600;
       default:
         return AppColors.instance.black400;
     }
   }
 
-  IconData _getTransactionIcon(String type) {
-    if (type.toLowerCase().contains('wallet')) return Icons.wallet;
-    if (type.toLowerCase().contains('bill')) return Icons.receipt_long;
-    return Icons.payment;
+  static bool _isSuccessStatus(String status) {
+    switch (status.toLowerCase()) {
+      case 'success':
+      case 'successful':
+      case 'paid':
+      case 'completed':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  String _formatPrice(String price) {
+    final number = double.tryParse(price) ?? 0.0;
+    return NumberFormat('#,##0.00').format(number);
+  }
+
+  String _formatDate(String isoDate) {
+    if (isoDate.trim().isEmpty) return '';
+    final date = EstateTime.tryParse(isoDate);
+    if (date == null) return isoDate;
+    return DateFormat('dd MMM yyyy').format(date);
+  }
+
+  String _getTitle(String type) {
+    switch (type.toLowerCase()) {
+      case 'wallet_funding':
+        return 'Wallet funding';
+      case 'due_payment':
+        return 'Due Payment';
+      default:
+        return transaction.description?.isNotEmpty == true
+            ? transaction.description!
+            : 'General Payment';
+    }
+  }
+
+  String _getRawDate(String type, String paidAt, String createdAt) {
+    if (type.toLowerCase() == 'due_payment' && paidAt.isNotEmpty) {
+      return paidAt;
+    }
+    return createdAt.isNotEmpty ? createdAt : paidAt;
+  }
+
+  String _getPriceSign(String type, String price) {
+    switch (type.toLowerCase()) {
+      case 'wallet_funding':
+        return '+$price';
+      case 'due_payment':
+        return '-$price';
+      default:
+        return price;
+    }
+  }
+
+  Color _getAmountColor(String type, String status) {
+    if (!_isSuccessStatus(status)) {
+      return _getStatusColor(status);
+    }
+    switch (type.toLowerCase()) {
+      case 'wallet_funding':
+        return AppColors.instance.teal500;
+      case 'due_payment':
+      default:
+        return AppColors.instance.black400;
+    }
+  }
+
+  Widget _getTypeIcon(String type) {
+    switch (type.toLowerCase()) {
+      case 'wallet_funding':
+        return Icon(Icons.add, color: AppColors.instance.black600);
+      case 'due_payment':
+      default:
+        return Image.asset(AssetPaths.maintenance, width: 20);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = _getStatusColor(transaction.status ?? '');
-    final amount = double.tryParse(transaction.amount ?? '0') ?? 0.0;
-    final formatter = NumberFormat('#,##0.00');
+    final type = transaction.transactionType ?? '';
+    final status = (transaction.status ?? '').trim();
+    final statusColor = _getStatusColor(status);
+    final rawDate = _getRawDate(
+      type,
+      transaction.paidAt ?? '',
+      transaction.createdAt ?? '',
+    );
 
-    // Parse date
-    DateTime? date;
-    try {
-      date = EstateTime.parse(transaction.createdAt ?? '');
-    } catch (_) {}
-    final dateString =
-        date != null
-            ? DateFormat('MMM dd, yyyy • hh:mm a').format(date)
-            : transaction.createdAt ?? '';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.instance.grey300),
+    return ListTile(
+      onTap: () async {
+        await showPaymentReceipt(context, transaction);
+      },
+      leading: CircleAvatar(
+        backgroundColor: AppColors.instance.teal100,
+        child: _getTypeIcon(type),
       ),
-      child: InkWell(
-        onTap: () async {
-          await showPaymentReceipt(context, transaction);
-          // Open detail view or receipt
-        },
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: statusColor.withOpacity(0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  _getTransactionIcon(transaction.transactionType ?? ''),
-                  color: statusColor,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      transaction.description ?? 'Transaction',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: FontFamilies.interDisplay,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.instance.black600,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      dateString,
-                      style: TextStyle(
-                        fontFamily: FontFamilies.interDisplay,
-                        color: AppColors.instance.black400,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '${EstateCurrency.symbol} ${formatter.format(amount)}',
-                    style: TextStyle(
-                      fontFamily: FontFamilies.interDisplay,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.instance.black600,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: statusColor.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      (transaction.status ?? 'Pending').toUpperCase(),
-                      style: TextStyle(
-                        fontFamily: FontFamilies.interDisplay,
-                        color: statusColor,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+      title: Text(
+        _getTitle(type),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontFamily: FontFamilies.interDisplay,
+          color: AppColors.instance.black600,
+          fontSize: 13,
+          fontWeight: FontFamilies.bold,
         ),
+      ),
+      subtitle: Text(
+        _formatDate(rawDate),
+        style: TextStyle(
+          fontFamily: FontFamilies.interDisplay,
+          fontSize: 10,
+          color: AppColors.instance.black300,
+          fontWeight: FontFamilies.medium,
+        ),
+      ),
+      trailing: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            _getPriceSign(
+              type,
+              '${EstateCurrency.symbol}${_formatPrice(transaction.amount ?? '')}',
+            ),
+            style: TextStyle(
+              fontFamily: FontFamilies.interDisplay,
+              color: _getAmountColor(type, status),
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: statusColor.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              (status.isNotEmpty ? status : 'Pending').toUpperCase(),
+              style: TextStyle(
+                fontFamily: FontFamilies.interDisplay,
+                color: statusColor,
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -38,6 +38,7 @@ class _FundWalletBottomSheetState extends ConsumerState<FundWalletBottomSheet> {
 
   @override
   void dispose() {
+    PaystackService().cancelPending();
     amountController.dispose();
     super.dispose();
   }
